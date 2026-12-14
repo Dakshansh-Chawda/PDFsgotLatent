@@ -55,7 +55,9 @@ Set up the environment as follows:
 
 * This repo: `https://github.com/Dakshansh-Chawda/PDFsgotLatent` (the user's own). Lay it out next to the nnpdf
   checkout as `<root>/PDFsgotLatent` and `<root>/nnpdf` (plus `<root>/bayesian-pdf-toy` if you run the toy
-  scripts). The scripts import `../bayesian-pdf-toy` relatively.
+  scripts). The scripts import `../bayesian-pdf-toy` relatively. The toy lives at
+  `github.com/ramonpeter/bayesian-pdf-toy`, a collaborator's repo: clone it read-only, and ask the user if you
+  lack access. The nnpdf checkout must be on branch `Bayesian_NNPDF`.
 * Work on a branch `nnpdf-cvae`. Commit small, logical steps. Push to this repo's `origin` only.
 * `../nnpdf` has `origin = github.com/NNPDF/nnpdf`, the **collaboration's upstream**. **Never push, open PRs or
   create branches there.** Import from it; do not edit its source. If you believe an nnpdf change is unavoidable,
