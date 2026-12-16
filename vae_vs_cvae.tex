@@ -1,0 +1,515 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools,bm}
+\usepackage{booktabs}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{xcolor}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\KL}{\mathrm{KL}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\srec}{\sigma_{\mathrm{rec}}}
+\newcommand{\f}{\bm f}
+\newcommand{\z}{\bm z}
+\newcommand{\D}{\bm D}
+\newcommand{\m}{\bm m}
+
+\title{VAE vs.\ conditional VAE:\\ what each one maximises, and why only the second gives the right band}
+\author{PDFsgotLatent working notes}
+\date{15 December 2026}
+
+\begin{document}
+\maketitle
+
+%======================================================================================================
+\section{The problem}
+%======================================================================================================
+
+A PDF on a grid is a vector $\f$. The data are a vector $\D$, with $\D = A\f+\bm\varepsilon$, $\bm\varepsilon\sim\N(0,C)$,
+where $A$ is the FK table. We want the \textbf{posterior} $p(\f\mid\D)$: all PDFs compatible with the data, each with
+the right probability. Its mean $\m(\D)$ is the central value, and its covariance $\Sigma(\D)$ is the uncertainty band.
+
+The training set is ``fake universes'': draw a truth $\f$ from a prior $p(\f)$, then its data $\D$. The pairs are
+samples of the joint distribution
+\begin{equation}
+  (\f,\D)\sim p(\f,\D)=p(\f)\,p(\D\mid\f).
+  \label{eq:joint}
+\end{equation}
+\paragraph{One truth in nature, many in training.} Nature has one PDF, $\f^{\rm true}$, and we have one dataset,
+$\D^{\rm real}$. Training, however, uses many fake universes $k=1,2,\dots$, each with its \emph{own} truth $\f_k$ and its
+own data $\D_k$. In practice, ``draw $\f\sim p(\f)$'' means: take a proxy PDF (a replica of an existing PDF set,
+deformed at random), then generate its data. The proxy set and its deformations \emph{are} the prior $p(\f)$.
+
+Why not train on a single proxy? The band is the spread of truths compatible with one dataset. A network can only
+learn that spread if, during training, it sees \emph{different} truths whose data look alike. With one truth $\f_1$, the
+best answer to every dataset is $\f_1$ itself, with zero width, so there is no posterior to learn. With many truths,
+datasets near $\D$ come from a whole family of $\f_k$, and that family is $p(\f\mid\D)$.
+
+Each $\f_k$ has its own $\D_k$, and two datasets are never exactly equal. Different truths still give data that look
+alike, for two reasons:
+\begin{itemize}
+\item \emph{Directions the data do not see.} If $\f_k-\f_l$ lies (nearly) in the null space of $A$, e.g.\ the two PDFs
+  differ only at small $x$ where there are no data, then $A\f_k\approx A\f_l$. The data cannot tell them apart.
+\item \emph{Noise.} If $A\f_k$ and $A\f_l$ differ by less than the errors, the noise $\bm\varepsilon$ makes $\D_k$ and
+  $\D_l$ overlap.
+\end{itemize}
+The network is a smooth function of $\D$, so it gives nearly the same output for nearby datasets. In training it is
+therefore scored against all the truths behind a neighbourhood of $\D$, not against a single one. With enough
+universes, that neighbourhood shrinks and the truths in it are distributed as $p(\f\mid\D)$. This is what the average
+over the joint distribution in Eq.~\eqref{eq:target} expresses. After training, the network is
+applied once, to $\D^{\rm real}$, and its band is our statement about $\f^{\rm true}$. Each fake $\f_k$ plays the role of
+``$\f^{\rm true}$'' for its own universe; this is how a closure test works, repeated many times.
+
+\emph{Notation.} $p$ without a subscript is a \emph{true} distribution, fixed by the problem: the joint $p(\f,\D)$, the
+posterior $p(\f\mid\D)$, the marginal $p(\D)$. $p_\theta$ is a \emph{model}, which we train. $\E_{(\f,\D)}[\,g\,]$
+always means the average over training pairs, $\iint p(\f,\D)\,g(\f,\D)\,d\f\,d\D$.
+
+%======================================================================================================
+\section{The plain VAE}
+%======================================================================================================
+
+\subsection{What a VAE maximises}
+
+A VAE is a model for the probability of an object $\bm x$ through a latent $\z$:
+$p_\theta(\bm x)=\int p_\theta(\bm x\mid\z)\,\N(\z;0,I)\,d\z$. The decoder is $p_\theta(\bm x\mid\z)$. We want to
+maximise $\log p_\theta(\bm x)$, but the integral cannot be done. For \emph{any} distribution $q(\z)$ we have
+\begin{equation}
+  \log p_\theta(\bm x) \;\ge\; \underbrace{\E_{\z\sim q}\bigl[\log p_\theta(\bm x\mid\z)\bigr]
+     - \KL\bigl(q(\z)\,\Vert\,\N(0,I)\bigr)}_{\text{ELBO}},
+  \label{eq:elbo-vae}
+\end{equation}
+with equality when $q(\z)$ is the exact posterior $p_\theta(\z\mid\bm x)$. The encoder $q_\phi(\z\mid\bm x)$ is trained
+to approximate that posterior, and it sees the \emph{same} $\bm x$ that the decoder reconstructs.
+
+\subsection{What the plan's VAE maximises}
+
+In the plan (its Eq.~(4)) the encoder sees the data $\D$, but the decoder reconstructs a \emph{different} object, the
+truth $\f$. With a Gaussian decoder $p_\theta(\f\mid\z)=\N(\f;\f_\theta(\z),\srec^2 I)$ the objective is
+\begin{equation}
+  \max_{\theta,\phi}\;\E_{(\f,\D)}\Bigl[\E_{\z\sim q_\phi(\z\mid\D)}
+    \underbrace{\Bigl(-\frac{\lVert\f_\theta(\z)-\f\rVert^2}{2\srec^2}\Bigr)}_{\log p_\theta(\f\mid\z)+\text{const}}
+    \;-\;\beta\,\KL\bigl(q_\phi(\z\mid\D)\,\Vert\,\N(0,I)\bigr)\Bigr].
+  \label{eq:vae}
+\end{equation}
+This is the ELBO~\eqref{eq:elbo-vae} for $\bm x=\f$, with an encoder that is not allowed to look at $\f$. At test time:
+$\D\to q_\phi(\z\mid\D)\to$ samples of $\z\to\f_\theta(\z)$.
+
+\subsection{Why it gives the wrong band}
+
+For one dataset $\D$, the band is the \emph{spread} of the decoded curves $\f_\theta(\z)$, $\z\sim q_\phi(\z\mid\D)$.
+Two averages appear below. $\bar\f=\E_{\z\sim q_\phi(\z\mid\D)}\f_\theta(\z)$ is the average of the \emph{network's}
+curves, the centre of the VAE band. $\m(\D)=\E[\f\mid\D]$ is the average of the \emph{true} PDFs compatible with $\D$,
+the centre of the true band. Training pushes $\bar\f$ towards $\m(\D)$. The encoder sees only $\D$, so every truth compatible with $\D$ is compared with the
+same curves. Averaged over those truths, the reconstruction error splits into three parts:
+\begin{equation}
+  \E_{\f\mid\D}\,\E_{\z}\lVert\f_\theta(\z)-\f\rVert^2
+  = \underbrace{\lVert\bar\f-\m(\D)\rVert^2}_{\text{centre error}}
+  + \underbrace{\E_{\z}\lVert\f_\theta(\z)-\bar\f\rVert^2}_{\text{width of the VAE band}}
+  + \underbrace{\tr\Sigma(\D)}_{\text{width of the true band}} .
+  \label{eq:split}
+\end{equation}
+(Write $\f_\theta(\z)-\f=(\f_\theta(\z)-\bar\f)+(\bar\f-\m)-(\f-\m)$ and square. The cross terms average to zero,
+because $\E_{\z}[\f_\theta(\z)-\bar\f]=0$, $\E[\f-\m\mid\D]=0$, and $\z$ does not depend on $\f$.)
+
+Read it term by term:
+\begin{itemize}
+\item the loss is lowest when the VAE band has \textbf{zero} width. Any spread of the curves is penalised;
+\item the true band $\tr\Sigma(\D)$ is a constant. The networks cannot change it, so it never enters training.
+\end{itemize}
+The only thing that keeps the band open is the KL term, which pulls $q_\phi$ towards $\N(0,I)$. The width is a
+compromise between ``shrink'' (reconstruction) and ``widen'' (KL), weighted by $\beta\srec^2$, numbers we choose.
+The exact optimum of~\eqref{eq:vae} over $q$ shows it:
+\begin{equation}
+  q^\star(\z\mid\D)\;\propto\;\N(\z;0,I)\,\exp\Bigl[-\frac{\lVert\f_\theta(\z)-\m(\D)\rVert^2}{2\beta\srec^2}\Bigr],
+  \label{eq:gibbs}
+\end{equation}
+which contains $\srec$ and $\beta$ but not $\Sigma(\D)$. Small $\srec$ gives a band of zero width. Large $\srec$ makes
+the latents ignore the data. No value gives the true band, because the loss never sees it.
+
+In the cVAE (Section~3) $\z$ is drawn from $q_\phi(\z\mid\f,\D)$, which sees the truth. Then $\z$ \emph{does} depend
+on $\f$, the split~\eqref{eq:split} no longer holds, and different truths can get different curves.
+
+%======================================================================================================
+\section{The conditional VAE}
+%======================================================================================================
+
+\subsection{What it maximises}
+
+The cVAE models the posterior itself as a latent-variable model \emph{conditioned on the data}:
+\begin{equation}
+  p_\theta(\f\mid\D)=\int p_\theta(\f\mid\z,\D)\;p_\theta(\z\mid\D)\,d\z,
+  \label{eq:model}
+\end{equation}
+and maximises the log-probability it gives to the true PDF of each fake universe:
+\begin{equation}
+  \max_\theta\;\E_{(\f,\D)}\bigl[\log p_\theta(\f\mid\D)\bigr]
+  = \max_\theta\iint \underbrace{p(\f,\D)}_{\text{true joint}}\;\log\underbrace{p_\theta(\f\mid\D)}_{\text{model}}\;d\f\,d\D .
+  \label{eq:target}
+\end{equation}
+Two different distributions appear. The true joint $p(\f,\D)$ says which pairs are averaged over (the training
+set). The model $p_\theta(\f\mid\D)$ is what gets scored on each pair.
+
+\subsection{Why this target gives the posterior}
+
+This section is about the \emph{ideal} target~\eqref{eq:target}. It treats $p_\theta(\f\mid\D)$ as one distribution
+and never looks inside it, so the result holds for any model, however it is built. (Inside it sits the integral over
+$\z$ of Eq.~\eqref{eq:model}; that matters only in Section~3.3, where we have to compute it.) The result is
+\begin{equation}
+  \E_{(\f,\D)}\bigl[\log p_\theta(\f\mid\D)\bigr]
+  = -\,\E_{\D}\Bigl[\KL\bigl(p(\f\mid\D)\,\Vert\,p_\theta(\f\mid\D)\bigr)\Bigr]\;-\;H(\f\mid\D),
+  \label{eq:kl}
+\end{equation}
+where $H(\f\mid\D)$ is the conditional entropy: the entropy $H_{\D}$ of the true posterior for one dataset,
+averaged over datasets,
+\begin{align}
+  H_{\D} &= -\int p(\f\mid\D)\,\log p(\f\mid\D)\,d\f, \nonumber\\
+  H(\f\mid\D) &= \E_{\D}\bigl[H_{\D}\bigr] = -\iint p(\f,\D)\,\log p(\f\mid\D)\,d\f\,d\D .
+  \label{eq:entropy}
+\end{align}
+
+\emph{Derivation.}
+\begin{enumerate}
+\item Factorise only the \emph{true} joint, the weight in the integral~\eqref{eq:target}, with the product rule
+  $p(\f,\D)=p(\D)\,p(\f\mid\D)$. The model inside the log is untouched:
+  \[
+    \iint p(\f,\D)\,\log p_\theta(\f\mid\D)\,d\f\,d\D
+    = \int p(\D)\Bigl[\int p(\f\mid\D)\,\log p_\theta(\f\mid\D)\,d\f\Bigr]d\D .
+  \]
+  The outer integral is the average over datasets, $\E_{\D}$. The inner one averages the model's log-probability over
+  the truths compatible with $\D$, weighted by the \emph{true} posterior.
+\item Inside the integral, add and subtract the log of the true posterior:
+  \[
+    \log p_\theta(\f\mid\D) = \log p(\f\mid\D) - \log\frac{p(\f\mid\D)}{p_\theta(\f\mid\D)} .
+  \]
+\item Integrate each term against the true posterior $p(\f\mid\D)$:
+  \begin{multline*}
+    \int p(\f\mid\D)\,\log p_\theta(\f\mid\D)\,d\f
+    = \underbrace{\int p(\f\mid\D)\,\log p(\f\mid\D)\,d\f}_{-H_{\D}}\\
+    -\;\underbrace{\int p(\f\mid\D)\,\log\frac{p(\f\mid\D)}{p_\theta(\f\mid\D)}\,d\f}_{\KL(p\,\Vert\,p_\theta)\text{ at this }\D}.
+  \end{multline*}
+\item Average over $\D$. This gives~\eqref{eq:kl}, with $H(\f\mid\D)$ as in~\eqref{eq:entropy}.
+\end{enumerate}
+
+For the linear-Gaussian toy, $p(\f\mid\D)=\N(\m(\D),\Sigma)$ and the entropy is explicit,
+$H_{\D}=\tfrac12\log\det(2\pi e\,\Sigma)$. It does not depend on $\D$, so $H(\f\mid\D)$ takes the same value.
+
+$H(\f\mid\D)$ involves only the true distributions, not $\theta$. So maximising~\eqref{eq:target} is the same as
+minimising the KL, the distance from the model to the true posterior, for every $\D$. The KL is $\ge 0$ and equals 0
+only when $p_\theta(\f\mid\D)=p(\f\mid\D)$. The best possible model is therefore the posterior itself: the right
+centre \emph{and} the right band, with no knob like $\srec$ that sets the width.
+
+\subsection{The ELBO that is actually optimised}
+
+For our model, $\log p_\theta(\f\mid\D)=\log\int p_\theta(\f\mid\z,\D)\,p_\theta(\z\mid\D)\,d\z$, Eq.~\eqref{eq:model}.
+This integral over $\z$ has no closed form, so the target~\eqref{eq:target} cannot be computed directly, only bounded.
+We introduce a recognition network
+$q_\phi(\z\mid\f,\D)$ that sees the truth as well as the data. From Bayes' theorem for $\z$,
+\begin{multline}
+  \log p_\theta(\f\mid\D)
+  = \underbrace{\E_{q_\phi}\bigl[\log p_\theta(\f\mid\z,\D)\bigr]
+     - \KL\bigl(q_\phi(\z\mid\f,\D)\,\Vert\,p_\theta(\z\mid\D)\bigr)}_{\text{ELBO}}\\
+  + \underbrace{\KL\bigl(q_\phi(\z\mid\f,\D)\,\Vert\,p_\theta(\z\mid\f,\D)\bigr)}_{\ge 0}.
+  \label{eq:elbo-cvae}
+\end{multline}
+\emph{Derivation:} $\log p_\theta(\f\mid\D)=\log p_\theta(\f\mid\z,\D)+\log p_\theta(\z\mid\D)-\log p_\theta(\z\mid\f,\D)$
+holds for every $\z$. Average it over $\z\sim q_\phi$, then add and subtract $\E_{q_\phi}\log q_\phi$.
+
+\paragraph{Why Section 3.2 still applies.} Average~\eqref{eq:elbo-cvae} over the training pairs and insert~\eqref{eq:kl}:
+\begin{multline}
+  \E_{(\f,\D)}\bigl[\text{ELBO}\bigr]
+  = -\,\E_{\D}\bigl[\KL\bigl(p(\f\mid\D)\,\Vert\,p_\theta(\f\mid\D)\bigr)\bigr]\\
+    - \E_{(\f,\D)}\bigl[\KL\bigl(q_\phi(\z\mid\f,\D)\,\Vert\,p_\theta(\z\mid\f,\D)\bigr)\bigr]
+    - H(\f\mid\D).
+  \label{eq:elbo-total}
+\end{multline}
+Both KL terms are $\ge0$ and $H(\f\mid\D)$ is fixed, so the averaged ELBO is largest when both KLs are zero: the model
+equals the true posterior, $p_\theta(\f\mid\D)=p(\f\mid\D)$, and $q_\phi$ equals the model's own posterior over $\z$.
+Maximising the ELBO, which we can compute, has the same best model as the ideal target, which we cannot.
+
+With Gaussians, $p_\theta(\f\mid\z,\D)=\N\bigl(\f;\f_\theta(\z,\D),\mathrm{diag}\,\bm\sigma_x^2\bigr)$ and
+diagonal $q_\phi$ and $p_\theta(\z\mid\D)$, the loss to \emph{minimise} is
+\begin{multline}
+  \mathcal L = \E_{(\f,\D)}\Bigl[\,
+    \underbrace{\E_{q_\phi}\sum_j\Bigl(\frac{(f_j-f_{\theta,j}(\z,\D))^2}{2\sigma_{x,j}^2}+\log\sigma_{x,j}\Bigr)}_{\text{reconstruction (Gaussian NLL)}}\\
+    +\;\beta\,\underbrace{\KL\bigl(q_\phi(\z\mid\f,\D)\,\Vert\,p_\theta(\z\mid\D)\bigr)}_{\text{training }\z\ \leftrightarrow\ \text{test-time }\z}
+  \Bigr],\qquad \beta=1 .
+  \label{eq:loss}
+\end{multline}
+Eq.~\eqref{eq:elbo-total} holds only for $\beta=1$: with $\beta\ne1$ the loss is no longer minus the ELBO, and its
+best model is no longer the posterior. A warm-up from $\beta=0$ is fine if training ends at $\beta=1$.
+
+%======================================================================================================
+\section{The differences, side by side}
+%======================================================================================================
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{p{3.6cm}p{5.3cm}p{5.3cm}}
+\toprule
+ & plain VAE (plan, Eq.~4) & conditional VAE \\
+\midrule
+quantity maximised & ELBO of $\log p_\theta(\f)$, with $q$ blind to $\f$ & ELBO of $\log p_\theta(\f\mid\D)$ \\
+what it converges to & posterior \emph{mean} only, Eq.~\eqref{eq:split} & the full posterior, Eq.~\eqref{eq:kl} \\
+band width set by & $\beta\srec^2$, Eq.~\eqref{eq:gibbs} & the data \\
+encoder input & $\D$ & $(\f,\D)$, training only \\
+distribution of $\z$ at test time & $q_\phi(\z\mid\D)$ & learned prior $p_\theta(\z\mid\D)$ \\
+prior over $\z$ in the KL & fixed $\N(0,I)$ & learned $p_\theta(\z\mid\D)$ \\
+decoder input & $\z$ & $\z$ and $\D$ \\
+reconstruction width & $\srec$, chosen by hand & $\bm\sigma_x$, learned \\
+what $\z$ encodes & everything about the answer & only what the data leave open \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The two key changes are these. First, the decoder sees $\D$, so the centre of the band comes from the data and $\z$
+is free to describe the uncertainty. Second, the encoder sees the truth during training, so $\z$ learns \emph{which}
+of the compatible PDFs a universe picked. Its spread across universes with the same $\D$ is exactly the posterior
+spread.
+
+%======================================================================================================
+\section{How the cVAE works}
+%======================================================================================================
+
+\paragraph{Networks.} Three networks, all reading the data through one embedding $\bm e=E(\D)$:
+\begin{center}
+\small
+\begin{tabular}{llll}
+\toprule
+network & input & output & used \\
+\midrule
+recognition $q_\phi(\z\mid\f,\D)$ & $\bm e$, $(\f-\m_0)/\bm s_0$ & $\bm\mu_q,\log\bm\sigma_q^2$ & training only \\
+prior $p_\theta(\z\mid\D)$ & $\bm e$ & $\bm\mu_p,\log\bm\sigma_p^2$ & training and test \\
+decoder $\f_\theta(\z,\D;x)$ & $\z$, $\bm e$, $x$ & $\m_0(x)+\bm s_0(x)\,\mathrm{NN}(\z,\bm e,x)$ & training and test \\
+\bottomrule
+\end{tabular}
+\end{center}
+$\m_0$ and $\bm s_0$ are the mean and the standard deviation of the prior over truths, point by point in $x$:
+\[
+  \m_0(x)=\E_{p(\f)}[f(x)],\qquad s_0(x)=\sqrt{K_{xx}}=\sqrt{\mathrm{Var}_{p(\f)}[f(x)]} .
+\]
+In the toy the GP prior has a 30\% width, so $s_0(x)=0.3\,m_0(x)$. A typical fake truth lies within about
+$\pm s_0(x)$ of $m_0(x)$. The decoder is queried one $x$ at a time, so its output is a smooth curve.
+
+\subsection*{The data embedding}
+
+In notebook 02 the embedding is
+\begin{equation}
+  \bm e = E(\D) = \mathrm{MLP}\bigl(\tilde{\bm d}\bigr),\qquad \tilde{\bm d}=L^{-1}(\D-A\m_0),\qquad C=LL^\top,
+  \label{eq:embed}
+\end{equation}
+an MLP with two hidden layers of 64 units, from the 40 whitened data to 32 numbers. It has no target of its own: it
+is trained only through the loss~\eqref{eq:loss}, so it learns whatever summary of $\D$ helps predict $\f$.
+
+\paragraph{Why an embedding at all.} It is a design choice, not a requirement. Eq.~\eqref{eq:kl} and
+Eq.~\eqref{eq:elbo-total} hold for any architecture, so feeding the whitened data $\tilde{\bm d}$ straight into each
+of the three networks would also be a valid cVAE. Each network's first layers would then simply play the role of
+its own embedding. A shared $E$ is chosen for practical reasons:
+\begin{itemize}
+\item \emph{Learned once.} Reading the data is learned by one set of weights, which receives gradients from all three
+  networks, instead of three sets that each get only their own share of the signal.
+\item \emph{Computed once.} $\bm e$ is computed once per universe. The decoder is queried at all 150 grid points of
+  each universe, and every query reuses the same $\bm e$.
+\item \emph{Swappable data format.} The rest of the cVAE sees only $\bm e$. A different kind of data changes only $E$:
+  whitened bin counts, unbinned events through a Deep Sets network (notebook 02, Section 11), or, for NNPDF, one
+  sub-network per experiment whose outputs are combined.
+\end{itemize}
+In the toy the embedding is \emph{not} there to compress: 40 data become 32 numbers. Compression matters for NNPDF,
+with $\sim\!4000$ data points. It is possible because the posterior needs only a small summary of $\D$. In the
+linear-Gaussian case (the toy: Gaussian prior $p(\f)=\N(\m_0,K)$, linear data $\D=A\f+\bm\varepsilon$),
+$p(\f\mid\D)=\N(\m(\D),\Sigma)$ with
+\[
+  \Sigma=\bigl(A^\top C^{-1}A+K^{-1}\bigr)^{-1}\ \ \text{(independent of $\D$)},\qquad
+  \m(\D)=\m_0+\Sigma A^\top L^{-\top}\,\tilde{\bm d}.
+\]
+The data enter only through the centre $\m(\D)$, and only linearly. The number of directions in which $\m(\D)$ can
+move is at most the number of PDF directions the data constrain, which is much smaller than the number of data
+points when many of them measure similar things.
+
+\paragraph{Why the input is $L^{-1}(\D-A\m_0)$.} Whitening loses nothing: it is a fixed, invertible linear map, so
+$\D$ can be recovered from $\tilde{\bm d}$, and a network fed the raw $\D$ could in principle learn the same map
+itself. Doing it beforehand makes training much easier:
+\begin{itemize}
+\item \emph{Centred.} $A\m_0$ is the prediction of the average PDF. Subtracting it makes the input zero for an
+  average universe, so the network only has to learn \emph{deviations}. For NNPDF this would be the prediction of a
+  reference PDF, e.g.\ the $t_0$ set.
+\item \emph{One scale.} Raw data points can differ by orders of magnitude (in NNPDF, cross sections in pb next to
+  structure functions of order 1). After dividing by $L$, each component counts standard deviations, so all inputs
+  are of order 1.
+\item \emph{Decorrelated.} If $\f=\m_0$, then $\tilde{\bm d}\sim\N(0,I)$. The correlated part of $C$ (2\% in the toy,
+  the systematics in NNPDF) is undone before the network sees the data.
+\item \emph{The fit's own metric.} $\lVert L^{-1}(\D-A\f)\rVert^2=\chi^2(\f)$. The network sees the data in the same
+  metric as a $\chi^2$ fit.
+\end{itemize}
+Scale is not a detail. In Section 11 of notebook 02, an unwhitened summary of the events changed by only
+$\sim0.5\%$ between universes. The network barely saw the data, so the latents had to carry the centre as well,
+and the band came out $2\times$ too wide. Whitening the summary in the same way fixed it. The other inputs and
+outputs follow the same rule: the truth enters the recognition net as $(\f-\m_0)/\bm s_0$, and the decoder
+predicts only the deviation from $\m_0$ in units of $\bm s_0$.
+
+\paragraph{Why this size.} In the toy, $\D$ is a fixed vector of 40 numbers, so a plain MLP is enough. Its output
+of 32 numbers is comparable to the 40 inputs. The two parts of the posterior are split between two vectors: $\bm e$
+(32 numbers) carries the centre, and $\z$ (8 numbers) carries the band. Eight is enough because, in the toy,
+about 8--9 directions of $\Sigma$ hold 99\% of its trace.
+
+\paragraph{One training step.}
+\begin{enumerate}
+\item Draw a batch of fake universes: truths $\f\sim p(\f)$, data $\D=A\f+\bm\varepsilon$.
+\item Embed: $\bm e=E(\D)$. Run the recognition net on $(\bm e,\f)$ and the prior net on $\bm e$.
+\item Sample $\z=\bm\mu_q+\bm\sigma_q\odot\bm\epsilon$, $\bm\epsilon\sim\N(0,I)$ (the reparameterisation trick), and
+  decode $\f_\theta(\z,\bm e)$.
+\item Loss~\eqref{eq:loss}: the Gaussian NLL of the truth with learned $\bm\sigma_x$, plus the KL between the two
+  diagonal Gaussians,
+  \[
+  \KL\bigl(\N(\bm\mu_q,\bm\sigma_q^2)\,\Vert\,\N(\bm\mu_p,\bm\sigma_p^2)\bigr)
+  =\tfrac12\sum_i\Bigl[\log\frac{\sigma_{p,i}^2}{\sigma_{q,i}^2}+\frac{\sigma_{q,i}^2+(\mu_{q,i}-\mu_{p,i})^2}{\sigma_{p,i}^2}-1\Bigr].
+  \]
+\item Gradient step on all networks together.
+\end{enumerate}
+
+\paragraph{What each term does.}
+\begin{itemize}
+\item \emph{Reconstruction:} given the data and a $\z$ that knows the truth, rebuild the truth. The $\log\sigma_x$ term
+  stops $\sigma_x$ from growing to make errors free. So $\bm\sigma_x$ settles at what the latents cannot describe.
+\item \emph{KL:} the recognition net has seen the truth and the prior net has not. The KL pulls them together, so a
+  $\z$ drawn from $p_\theta(\z\mid\D)$ alone looks like one that came from some truth compatible with $\D$.
+\end{itemize}
+
+\paragraph{Test time (one forward pass).} For the real data $\D$: $\bm e=E(\D)$, draw $\z_1,\dots,\z_n\sim
+p_\theta(\z\mid\D)$, decode each $\f_\theta(\z_k,\bm e)$. The $n$ curves are the ensemble. Their mean is the central
+value and their spread is the band. $\bm\sigma_x$ is \emph{not} added: it is independent at each $x$ and would only
+make the curves jagged.
+
+\paragraph{Checks.}
+\begin{itemize}
+\item \emph{Calibration on held-out universes:} the truth should lie inside the $1\sigma$ band about 68\% of the time.
+\item \emph{Decoder precision:} $\sigma_x$ should be below the posterior width. Otherwise the decoder's errors leak into
+  $\z$, and the band comes out too wide. That is the safe direction, but it is not exact.
+\item \emph{Latent usage:} the KL per latent dimension should be $\approx0$ only for latents the model does not need.
+\end{itemize}
+
+\paragraph{Toy result} (notebook 02, 100 held-out universes; the exact posterior is known in the toy):
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & $1\sigma$ coverage of the truth & band width / exact \\
+\midrule
+plain VAE ($\srec=0.01$) & 0.029 & 0.082 \\
+conditional VAE & 0.627 & 1.18 \\
+exact posterior & 0.689 & 1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================================================================
+\section{What is required, and what is a design choice}
+%======================================================================================================
+
+\paragraph{Required.} Without these, the argument of Section~3 does not hold and the band is not the posterior.
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{p{6.2cm}p{8.2cm}}
+\toprule
+requirement & why \\
+\midrule
+training pairs drawn from $p(\f)\,p(\D\mid\f)$, with the same forward model and noise as the real data & Eq.~\eqref{eq:kl} is
+an average over this joint distribution. A wrong noise model gives the posterior of a different problem. \\
+the model conditions on $\D$ & otherwise it models $p(\f)$, not $p(\f\mid\D)$ \\
+the recognition net $q_\phi$ sees $\f$ & the bound~\eqref{eq:elbo-cvae} closes only if $q_\phi$ can match
+$p_\theta(\z\mid\f,\D)$, which depends on $\f$ \\
+$\beta=1$ at the end of training & otherwise the loss is not minus the ELBO, and Eq.~\eqref{eq:elbo-total} fails \\
+at test time, $\z\sim p_\theta(\z\mid\D)$ & $q_\phi$ needs $\f$, which we do not have for real data \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{A modelling choice that changes the answer.} The prior $p(\f)$: the proxy PDF set and how it is deformed.
+The cVAE learns the posterior \emph{under this prior}. As in any Bayesian analysis, the result depends on it, and it
+should be varied to see by how much.
+
+\paragraph{How $p(\f)$ is built in practice.} Yes, essentially ``a published PDF plus noise'', but the noise has to
+be of the right kind.
+
+\emph{Toy.} A Gaussian process around a mean shape:
+\[
+  \f=\m_0+L_K\,\bm\xi,\qquad \bm\xi\sim\N(0,I),\qquad K_{xx'}=s_0(x)\,s_0(x')\,
+  \exp\Bigl[-\frac{(\ln x-\ln x')^2}{2\ell^2}\Bigr],\quad \ell=1.5 ,
+\]
+with $K=L_KL_K^\top$. The noise is \emph{correlated} in $x$: neighbouring points move together over a range $\ell$
+in $\ln x$, so every draw is a smooth curve.
+
+\emph{NNPDF} (the pools planned in \texttt{integrate.md}), at the fitting scale $Q_0$, for each of the 8 fitted
+flavours $a$:
+\begin{itemize}
+\item \textbf{P1, deformed replicas} (the main choice):
+  \[
+    f_a(x)=f^{\rm rep}_a(x)+\lambda\,s_a(x)\,g_a(x),
+  \]
+  where $f^{\rm rep}$ is a random replica of a published set (e.g.\ NNPDF4.0), $g_a$ is a unit-variance GP in $\ln x$
+  with $\ell\approx1$--$2$, $s_a(x)$ is the replica standard deviation with a floor, and $\lambda\approx3$--$5$.
+  The momentum and valence sum rules are then imposed, and members that give negative positivity observables are
+  rejected.
+\item \textbf{P0, plain replicas} ($\lambda=0$): only for debugging the pipeline.
+\item \textbf{P2, untrained n3fit networks}: random weights and random preprocessing exponents, with the sum rules
+  applied. This is the prior NNPDF uses implicitly, and it is not built from any fit.
+\end{itemize}
+Why each ingredient:
+\begin{itemize}
+\item \emph{Smooth noise, not independent noise at each $x$.} Independent noise gives jagged, unphysical curves. The
+  posterior can only be as smooth as the prior, so a rough prior gives a rough band.
+\item \emph{Wide: $\lambda$ well above 1.} The true PDF must lie well inside the prior, and the data, not the prior,
+  should set the band. A prior as narrow as the published set would just hand back that set's band.
+\item \emph{Sum rules and positivity.} These are known physics. Imposing them on every fake truth means the cVAE
+  only ever produces PDFs that satisfy them.
+\item \emph{Watch for circularity.} A published set was fitted to (almost) the same data. A prior centred on it uses
+  the data twice, once in the prior and once in training. A large $\lambda$ reduces this. P2 avoids it, and comparing
+  P1 with P2, and different $\lambda$, shows how much the result depends on the prior.
+\end{itemize}
+
+\paragraph{Design choices.} Each of these could be done differently without breaking the theory. They are chosen to
+make training easier, faster or more accurate.
+\begin{itemize}
+\item \emph{Shared embedding $\bm e=E(\D)$.} The data are read by one set of weights, trained by all three networks,
+  and $\bm e$ is computed once per universe. The data format can be changed by swapping $E$ alone. (Section~5.)
+\item \emph{Whitened input $L^{-1}(\D-A\m_0)$.} Gives inputs that are centred, of order 1 and decorrelated. It loses
+  nothing, being invertible. (Section~5.)
+\item \emph{Gaussian distributions with diagonal covariance} for $q_\phi$, $p_\theta(\z\mid\D)$ and
+  $p_\theta(\f\mid\z,\D)$. The KL between two diagonal Gaussians has a closed form (Section~5), and sampling uses the
+  reparameterisation trick. This is less restrictive than it looks: the \emph{marginal} $p_\theta(\f\mid\D)$ is a
+  continuous mixture of Gaussians, so it can still be correlated and non-Gaussian. Correlations between $x$ points come
+  from the decoder, through $\z$. Normalising flows or mixtures would be more flexible but slower.
+\item \emph{$d_z=8$ latents.} In the toy, about 8--9 directions of $\Sigma$ hold 99\% of its trace. Fewer latents cut
+  off part of the band; more cost little, since latents the model does not need have a KL of about 0.
+\item \emph{The decoder sees $\D$ (through $\bm e$), not only $\z$.} A prior net $p_\theta(\z\mid\D)$ with a decoder
+  of $\z$ alone could represent the same posterior in principle. Then $\z$ would have to carry the centre as well as
+  the band, which is much harder to learn. With $\bm e$ in the decoder, the centre comes straight from the data and
+  $\z$ only describes the spread.
+\item \emph{Decoder output $\m_0(x)+\bm s_0(x)\,\mathrm{NN}(\z,\bm e,x)$.} The network outputs a number of order 1:
+  the deviation from the prior mean, in units of the prior spread. Without this it would have to produce values from
+  $\sim\!10^{-2}$ to $\sim\!1$ across $x$ to high relative precision. Decoder precision matters: its errors leak into
+  $\z$ and widen the band.
+\item \emph{Decoder queried one $x$ at a time.} The output at nearby $x$ comes from the same smooth function of $x$,
+  so the curves are smooth, and the grid can be changed without retraining.
+\item \emph{Recognition input $(\f-\m_0)/\bm s_0$.} The same scaling as the decoder output, for the same reason:
+  inputs of order 1.
+\item \emph{Learned $\bm\sigma_x$, one value per grid point, not added to the curves.} Learning it lets the model find
+  its own residual error instead of being told one (cf.\ $\srec$ in the plain VAE). One value per point allows that
+  error to differ across $x$. It is not added to the members because it is independent at each $x$: it would make
+  the curves jagged and average out in any FK convolution. In the code it is parametrised in units of $\bm s_0$.
+\item \emph{KL warm-up} ($\beta$ rising from 0 to 1 over the first 1500 steps). Early in training the KL would pull
+  $q_\phi$ onto the prior net before the decoder has learned to use $\z$. Then the latents can collapse, and the model
+  falls back on its mean. The warm-up lets the decoder learn first. Only the final $\beta=1$ matters for the result.
+\item \emph{Fresh universes every step} (128 per batch, newly drawn). Fake universes are cheap, so there is no fixed
+  training set to overfit. In NNPDF, where generating data needs FK convolutions, a fixed but large pool may be used.
+\item \emph{Network sizes, activations and optimiser} (MLPs with two hidden layers of 64 units, SiLU activations,
+  Adam with a cosine learning-rate decay, 12\,000 steps). These are standard settings, large enough for the toy. They
+  are tuned by calibration on held-out universes, not by theory.
+\end{itemize}
+
+\section*{References}
+D.~P.~Kingma, M.~Welling, \emph{Auto-Encoding Variational Bayes}, arXiv:1312.6114.\\
+K.~Sohn, H.~Lee, X.~Yan, \emph{Learning Structured Output Representation using Deep Conditional Generative Models},
+NeurIPS 2015.
+
+\end{document}
